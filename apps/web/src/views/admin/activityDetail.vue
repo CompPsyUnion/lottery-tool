@@ -80,7 +80,9 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="text-sm font-medium">Webhook 接入</span>
-            <span class="text-xs text-muted-foreground">第三方表单 / 系统对接</span>
+            <span class="text-xs text-muted-foreground">
+              活动开始前即可接收抽奖码，开始后方可抽奖
+            </span>
           </div>
           <Button
             variant="destructive"
@@ -259,7 +261,7 @@
 import { ref, onMounted, computed, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { setActivityName } from '@/composables/useBreadcrumb'
-import { useDebounceFn } from '@vueuse/core'
+import { useDebounceFn, useEventListener, useIntervalFn } from '@vueuse/core'
 import PageTitle from '@/components/ui/text/pageTitle.vue'
 import NumberCard from '@/components/admin/dashboard/numberCard.vue'
 import DataTable from '@/components/common/DataTable.vue'
@@ -470,6 +472,37 @@ const fetchActivity = async () => {
 
 // ---- 状态流转 ----
 const transitioning = ref(false)
+
+// Webhook 在页面外写入，不能等到管理员切换活动状态才更新抽奖码数。
+let refreshing = false
+const refreshActivity = async () => {
+  const current = activity.value
+  if (
+    document.hidden ||
+    refreshing ||
+    transitioning.value ||
+    !current ||
+    current.status === 'ended'
+  ) {
+    return
+  }
+
+  refreshing = true
+  try {
+    const response = await API.adminActivity.getActivity(activityId)
+    // 状态切换或撤销抽奖会重新加载详情，旧请求不能覆盖新数据。
+    if (activity.value === current && !transitioning.value) {
+      activity.value = response.activity
+    }
+  } catch {
+    // 后台刷新失败时保留上一次数据，下轮重试。
+  } finally {
+    refreshing = false
+  }
+}
+
+useIntervalFn(refreshActivity, 15_000)
+useEventListener(document, 'visibilitychange', refreshActivity)
 
 const STATUS_META: Record<string, { label: string; class: string }> = {
   draft: { label: 'Draft', class: 'bg-muted text-foreground' },
